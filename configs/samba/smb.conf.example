@@ -1,0 +1,26 @@
+# Example Samba share layout (host-installed smbd, not the Docker image).
+# Copy ideas into /etc/samba/smb.conf — do not paste your real workgroup / users upstream.
+
+[global]
+   workgroup = WORKGROUP
+   server role = standalone server
+   map to guest = never
+   # Prefer SMB3 only on modern clients:
+   server min protocol = SMB2
+   # logging = /var/log/samba/%m.log
+
+[media]
+   path = /mnt/data/media
+   browseable = yes
+   read only = no
+   valid users = media
+   force user = media
+   create mask = 0644
+   directory mask = 0755
+
+[backups]
+   path = /mnt/data/backups
+   browseable = no
+   read only = no
+   valid users = media
+   force user = media

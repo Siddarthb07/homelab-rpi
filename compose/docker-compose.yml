@@ -1,0 +1,112 @@
+# Homelab stack — Raspberry Pi (Docker Compose)
+# Usage:
+#   cp .env.example .env   # then edit
+#   docker compose up -d
+#
+# Bind to LAN / Tailscale only. Do not publish Samba or Pi-hole to 0.0.0.0 on a hostile network
+# without understanding the exposure.
+
+name: homelab
+
+services:
+  pihole:
+    image: pihole/pihole:latest
+    container_name: pihole
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      FTLCONF_webserver_api_password: ${PIHOLE_PASSWORD}
+      FTLCONF_dns_listeningMode: ALL
+      FTLCONF_LOCAL_IPV4: ${FTLCONF_LOCAL_IPV4}
+    volumes:
+      - ${CONFIG_ROOT}/pihole:/etc/pihole
+      - ${CONFIG_ROOT}/dnsmasq.d:/etc/dnsmasq.d
+    ports:
+      - "53:53/tcp"
+      - "53:53/udp"
+      - "8080:80/tcp"   # admin UI — prefer LAN / Tailscale
+    cap_add:
+      - NET_ADMIN
+    dns:
+      - 127.0.0.1
+      - 1.1.1.1
+
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    container_name: jellyfin
+    restart: unless-stopped
+    user: "${PUID}:${PGID}"
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - ${CONFIG_ROOT}/jellyfin:/config
+      - ${MEDIA_ROOT}:/media:ro
+    ports:
+      - "8096:8096"
+    # Uncomment if you pass through hardware decode (Pi 4/5 specifics vary):
+    # devices:
+    #   - /dev/vchiq:/dev/vchiq
+
+  samba:
+    image: dperson/samba:latest
+    container_name: samba
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      USER: "${SAMBA_USER};${SAMBA_PASSWORD:-changeme}"
+      SHARE: "media;/mount/media;yes;no;no;${SAMBA_USER}"
+      SHARE2: "backups;/mount/backups;yes;no;no;${SAMBA_USER}"
+    volumes:
+      - ${MEDIA_ROOT}:/mount/media
+      - ${BACKUP_ROOT}:/mount/backups
+    ports:
+      - "445:445"
+    # Prefer binding to a Tailscale IP in production via:
+    # ports:
+    #   - "100.x.y.z:445:445"
+
+  node-exporter:
+    image: prom/node-exporter:latest
+    container_name: node-exporter
+    restart: unless-stopped
+    command:
+      - "--path.rootfs=/host"
+    volumes:
+      - /:/host:ro,rslave
+    ports:
+      - "9100:9100"
+    pid: host
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    restart: unless-stopped
+    volumes:
+      - ${CONFIG_ROOT}/prometheus:/etc/prometheus
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"
+    ports:
+      - "9090:9090"
+    depends_on:
+      - node-exporter
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ${CONFIG_ROOT}/grafana:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  prometheus_data:
